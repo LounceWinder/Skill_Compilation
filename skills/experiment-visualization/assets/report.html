@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>实验报告</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f6fc;color:#12345a;font:15px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1180px;margin:auto;padding:26px 18px}header{border-top:4px solid #1459af;padding:16px 0}
+h1,h2,h3,p{margin:0}h1{font-size:27px;letter-spacing:.3px}h2{font-size:19px;margin-bottom:14px}h3{font-size:15px}
+a,summary{color:#1058ad;cursor:pointer}small,p{font-size:13px;color:#496888;overflow-wrap:anywhere}
+section{margin-bottom:16px;padding:20px 24px;background:white;border:1px solid #d1e0f1;border-radius:9px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}#stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+#stats b{display:block;font-size:17px}#stats div{padding-left:12px;border-left:3px solid #b9d9ff}
+.flex{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.spread{justify-content:space-between}
+button,select{background:white;border:1px solid #b0c9e6;color:#144b8f;border-radius:5px;padding:6px 12px;cursor:pointer;font:inherit}
+button:hover,select:hover{background:#f0f7ff}button[aria-pressed=true],#play{background:#155aab;color:white;border-color:#155aab}
+input{flex:1;min-width:120px;accent-color:#155aab}#views{grid-template-columns:repeat(3,minmax(0,1fr));text-align:center;margin:15px 0}
+canvas{display:block;width:100%;max-width:306px;margin:8px auto}#legend{justify-content:center;font-size:13px}
+i{height:10px;width:22%;background:linear-gradient(90deg,#123d92,#f6faff,#a83226);border:1px solid #d6e2f3}
+#controls{margin-top:14px}#time{min-width:210px;text-align:right}.empty{padding:34px 12px;text-align:center;background:#f5f9ff;color:#496888;margin-top:10px}
+svg{width:100%;display:block;color:#426687}pre{overflow:auto;background:#f4f8fe;padding:14px;font-size:13px}
+table{border-collapse:collapse;width:100%;table-layout:fixed}td,th{overflow-wrap:anywhere;text-align:left;padding:5px 10px;border-bottom:1px solid #e2ecf8}th{width:38%;color:#25588b}summary{font-weight:600}details{margin-top:12px}#config{border-top:1px solid #dce8f7;margin-top:14px}
+#coverage{line-height:1.85;margin-top:8px}#arch{font-size:15px;color:#185598;margin-top:4px}#tabs{gap:5px}
+@media(max-width:780px){#stats{grid-template-columns:repeat(2,minmax(0,1fr))}.grid,#views{grid-template-columns:1fr}section{padding:14px}main{padding:12px}h1{font-size:21px}#time{text-align:left}button,select{padding:5px 8px}}
+</style>
+<main>
+<header><div class="flex spread"><h1 id="title"></h1><a href="#config">查看完整配置 ↓</a></div><p id="arch"></p><p id="run"></p></header>
+<section><div class="grid" id="stats"></div><p id="warnings"></p></section>
+<section>
+<div class="flex spread"><h2>01　波场对照</h2><div class="flex" id="tabs"></div></div>
+<p id="coverage"></p>
+<div id="empty" class="empty" hidden>未指定测试 ID，待补充</div>
+<div id="viewer">
+<div class="flex" id="controls"><label>样本 ID　<select id="sample"></select></label>
+<label>分量　<select id="component"></select></label><label>色标　<select id="scale"><option>P99.5</option><option>全幅</option></select></label><button id="play">播放</button>
+<button id="prev" aria-label="上一帧">←</button><input id="frame" type="range" min="0" value="0" step="1" aria-label="帧">
+<button id="next" aria-label="下一帧">→</button><b id="time"></b></div>
+<div id="views" class="grid">
+<div><h3>Ground Truth · 真值</h3><canvas aria-label="真值"></canvas></div>
+<div><h3>Pred · 预测</h3><canvas aria-label="预测"></canvas></div>
+<div><h3>Diff · 预测 − 真值</h3><canvas aria-label="残差"></canvas></div>
+</div>
+<div id="legend" class="flex"><span id="neg"></span><i></i><span id="pos"></span>　位移 · 原始单位</div>
+<p>三图共用当前样本、分量全部时刻的对称色标。P99.5 模式下绝对值最高的 0.5% 用端色显示，可切换全幅。蓝色为负，白色为零，红色为正。剖面按真实坐标插值，横向为径向投影，纵向为 z，范围均为 ±1,000 m。帧号从 0 开始。</p>
+</div>
+</section>
+<section><h2>02　训练曲线</h2><div class="grid">
+<div><h3>Loss · 训练相对平方 L2</h3><div id="loss"></div></div>
+<div><h3>梯度范数 · <span id="gradName"></span></h3><div id="gradient"></div></div></div>
+<p>横轴为训练 Step，采用原始日志点，未平滑。验证相对 L2 与训练损失定义不同。</p></section>
+<section><h2>03　运行配置</h2><p>取自 last.pt 的生效配置，保留 YAML 层级与字段名。可展开查看并复制。</p>
+<div id="config"></div></section>
+</main>
+<script id="payload" type="application/json">__REPORT__</script>
+<script>
+'use strict';
+const d=JSON.parse(document.getElementById('payload').textContent);
+const el=id=>document.getElementById(id);
+function add(parent,tag,text){const node=document.createElement(tag);node.textContent=text;parent.append(node);return node}
+el('title').textContent=document.title=d.model+'　实验报告';
+el('run').textContent=d.run+'　/　last.pt';
+el('arch').textContent=d.name+'　·　'+Object.entries(d.config.arch).map(([k,v])=>k+' = '+v).join('　');
+for(const [key,value] of Object.entries(d.summary)){
+  const item=add(el('stats'),'div','');add(item,'small',key);add(item,'b',value);
+}
+el('warnings').textContent=d.warnings.join(' ');
+for(const [key,value] of Object.entries(d.config)){
+  const box=add(el('config'),'details','');add(box,'summary',key);
+  const table=add(box,'table','');
+  for(const [k,v] of Object.entries(value)){
+    const row=add(table,'tr','');add(row,'th',k);add(row,'td',typeof v==='string'?v:JSON.stringify(v));
+  }
+  box.open=true;
+}
+const raw=add(el('config'),'details','');add(raw,'summary','完整 YAML');add(raw,'pre',d.yaml);
+const fmt=v=>Number(v.toPrecision(3)).toString();
+function curve(id,rows){
+  const box=el(id);
+  if(!rows.length){add(box,'div','日志未记录'+(id==='loss'?'损失':'梯度范数')+'，无可用曲线。').className='empty';return}
+  const xs=rows.map(p=>p[0]),ys=rows.map(p=>p[1]);
+  const a=xs[0],b=xs.at(-1),lo=Math.min(...ys),hi=Math.max(...ys);
+  const x=v=>a===b?260:64+(v-a)/(b-a)*404,y=v=>hi===lo?96:171-(v-lo)/(hi-lo)*150;
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 500 210');box.append(svg);
+  function shape(tag,attrs,label=''){
+    const s=document.createElementNS(svg.namespaceURI,tag);
+    for(const [k,v] of Object.entries(attrs))s.setAttribute(k,v);
+    s.textContent=label;svg.append(s);return s;
+  }
+  for(let k=0;k<=4;k++){
+    const v=lo+(hi-lo)*k/4,u=a+(b-a)*k/4;
+    if(hi!==lo||!k){
+      shape('line',{x1:64,x2:468,y1:y(v),y2:y(v),stroke:'#dae7f7'});
+      shape('text',{x:57,y:y(v)+4,'text-anchor':'end','font-size':12,fill:'currentColor'},fmt(v));
+    }
+    if(a!==b||!k)shape('text',{x:x(u),y:193,'text-anchor':'middle','font-size':12,fill:'currentColor'},Math.round(u));
+  }
+  shape('polyline',{points:rows.map(([u,v])=>x(u)+','+y(v)).join(' '),stroke:'#155aab','stroke-width':1.6,fill:'none'});
+  shape('circle',{cx:x(b),cy:y(ys.at(-1)),r:3,fill:'#155aab'});
+  add(box,'p',rows.length+' 条记录　·　Step '+a+' – '+b+'　·　末值 '+fmt(ys.at(-1)));
+}
+const stage={grad_norm_pre_clip:'裁剪前',grad_norm_post_clip:'裁剪后'};
+el('gradName').textContent=d.gradient.length?d.gradName+'（'+(stage[d.gradName]||'裁剪阶段未注明')+'）':'未记录';
+curve('loss',d.loss);curve('gradient',d.gradient);
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer;
+const grid=new Uint16Array(bytes(d.grid)),side=Math.sqrt(grid.length/6),N=d.times.length;
+const panels=[...document.querySelectorAll('canvas')].map(c=>{
+  c.width=c.height=side;const ctx=c.getContext('2d');return [ctx,ctx.createImageData(side,side)];
+});
+const sample=el('sample'),component=el('component'),frame=el('frame');
+let fields,limit,timer;
+function draw(){
+  const t=+frame.value;
+  el('time').textContent=t+' / '+(N-1)+'　'+d.times[t].toFixed(5)+' s　'+d.labels[t];
+  panels.forEach(([ctx,img],p)=>{
+    const base=(p*N+t)*d.points;
+    for(let i=0,j=0;i<grid.length;i+=6,j+=4){
+      const w=grid[i+3]+grid[i+4]+grid[i+5];if(!w)continue;
+      const v=(fields[base+grid[i]]*grid[i+3]+fields[base+grid[i+1]]*grid[i+4]+fields[base+grid[i+2]]*grid[i+5])/w;
+      const r=limit?Math.abs(v)/limit:0;
+      img.data[j]=246-r*(v<0?228:78);img.data[j+1]=250-r*(v<0?189:200);
+      img.data[j+2]=255-r*(v<0?109:217);img.data[j+3]=255;
+    }
+    ctx.putImageData(img,0,0);
+  });
+}
+function loadCase(){
+  const f=d.cases[sample.value][component.selectedIndex];fields=new Float32Array(bytes(f.values));limit=el('scale').selectedIndex===0&&f.p995?f.p995:f.limit;
+  el('neg').textContent=fmt(-limit);el('pos').textContent=fmt(limit);draw();
+}
+function pause(){clearInterval(timer);timer=null;el('play').textContent='播放'}
+function advance(k){frame.value=(+frame.value+N+k)%N;draw()}
+function selectGroup(index){
+  pause();const group=d.groups[index];
+  [...el('tabs').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===index));
+  sample.replaceChildren();el('viewer').hidden=!group.ids.length;el('empty').hidden=!!group.ids.length;
+  group.ids.forEach(id=>add(sample,'option',id));if(group.ids.length)loadCase();
+}
+el('coverage').textContent=d.groups.map(g=>g.name+' '+g.ids.length+' / '+g.count+'　'+g.ids.join(', ')).join('　｜　')+
+  '。展示数 / 候选数，抽样种子 42。测试来源 · '+d.origin+'。';
+frame.max=N-1;d.components.forEach(c=>add(component,'option',c));
+d.groups.forEach((g,i)=>add(el('tabs'),'button',g.name+' '+g.ids.length).onclick=()=>selectGroup(i));
+el('scale').onchange=sample.onchange=component.onchange=loadCase;frame.oninput=draw;
+el('prev').onclick=()=>advance(-1);el('next').onclick=()=>advance(1);
+el('play').onclick=()=>{if(timer){pause();return}el('play').textContent='暂停';timer=setInterval(()=>advance(1),500)};
+selectGroup(0);
+</script>
+</html>
